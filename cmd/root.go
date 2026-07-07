@@ -607,6 +607,93 @@ func jsonMarshal(v interface{}) ([]byte, error) {
 	return json.MarshalIndent(v, "", "  ")
 }
 
+func handleTimeEntryCreateNonInteractive(client *harvest.Client, logger *log.Logger, dateStr, notes, projectIDStr, taskIDStr, hoursStr string) {
+	projectID, err := strconv.ParseInt(projectIDStr, 10, 64)
+	if err != nil {
+		logger.Fatalf("Invalid project ID: %v", err)
+		os.Exit(1)
+	}
+	taskID, err := strconv.ParseInt(taskIDStr, 10, 64)
+	if err != nil {
+		logger.Fatalf("Invalid task ID: %v", err)
+		os.Exit(1)
+	}
+	hours, err := strconv.ParseFloat(hoursStr, 64)
+	if err != nil {
+		logger.Fatalf("Invalid hours: %v", err)
+		os.Exit(1)
+	}
+	if dateStr == "" {
+		dateStr = time.Now().Format("2006-01-02")
+	}
+
+	req := harvest.TimeEntryRequest{
+		ProjectID: projectID,
+		TaskID:    taskID,
+		SpendDate: dateStr,
+		Hours:     hours,
+		Notes:     notes,
+	}
+
+	resp, err := client.CreateTimeEntry(req)
+	if err != nil {
+		logger.Fatalf("Failed to create time entry: %v", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Created time entry #%d: %.1fh — %s — %s [%s]\n",
+		resp.ID, hours, resp.Project.Name, resp.Task.Name, dateStr)
+}
+
+func handleReport(client *harvest.Client, logger *log.Logger, projectFilter string, from, to *string, jsonOutput bool) {
+	entries, err := client.ListTimeEntriesAll(from, to)
+	if err != nil {
+		logger.Fatalf("Failed to list time entries: %v", err)
+		os.Exit(1)
+	}
+
+	reports := harvest.ProjectReports(entries, projectFilter)
+
+	if jsonOutput {
+		out, err := jsonMarshal(reports)
+		if err != nil {
+			logger.Fatalf("Failed to marshal reports: %v", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(out))
+		return
+	}
+
+	if len(reports) == 0 {
+		if projectFilter != "" {
+			fmt.Printf("No projects matching \"%s\" found.\n", projectFilter)
+		} else {
+			fmt.Println("No time entries found.")
+		}
+		return
+	}
+
+	// Sort by hours descending
+	for i := 0; i < len(reports); i++ {
+		for j := i + 1; j < len(reports); j++ {
+			if reports[j].RoundedHours > reports[i].RoundedHours {
+				reports[i], reports[j] = reports[j], reports[i]
+			}
+		}
+	}
+
+	fmt.Printf("%-40s %-30s %12s %8s\n", "PROJECT", "CLIENT", "HOURS", "ENTRIES")
+	fmt.Println(strings.Repeat("-", 92))
+	var grandTotal float64
+	for _, r := range reports {
+		fmt.Printf("%-40s %-30s %12.2f %8d\n",
+			r.ProjectName, r.ClientName, r.RoundedHours, r.EntryCount)
+		grandTotal += r.RoundedHours
+	}
+	fmt.Println(strings.Repeat("-", 92))
+	fmt.Printf("%-40s %-30s %12.2f\n", "", "TOTAL", grandTotal)
+}
+
 func main() {
 	// Setup logger
 	logger, err := config.SetupLogger()
@@ -634,6 +721,10 @@ func main() {
 	var expenseCategoryID string
 	var expenseAmount string
 	var expenseDate string
+	var reportMode bool
+	var reportProject string
+	var timeEntryTaskID string
+	var timeEntryHours string
 	flag.StringVar(&note, "n", "", "Initial notes text")
 	flag.StringVar(&configPath, "c", config.DefaultConfigPath(), "Config file path")
 	flag.BoolVar(&ignoreConfig, "i", false, "Ignore loading local configuration")
@@ -650,6 +741,8 @@ func main() {
 	flag.StringVar(&toDate, "to", "", "To date (YYYY-MM-DD)")
 	flag.BoolVar(&jsonOutput, "json", false, "Output as raw JSON")
 	flag.BoolVar(&createExpense, "create", false, "Create a new expense (must be used with -E)")
+	flag.BoolVar(&reportMode, "r", false, "Show rounded hours report grouped by project")
+	flag.StringVar(&reportProject, "p", "", "Filter report to projects containing this name")
 	flag.StringVar(&expenseProjectID, "project-id", "", "Project ID for expense")
 	flag.StringVar(&expenseCategoryID, "category-id", "", "Expense category ID")
 	flag.StringVar(&expenseAmount, "amount", "", "Expense total cost")
@@ -658,6 +751,8 @@ func main() {
 	flag.StringVar(&receiptPath, "receipt", "", "Path to receipt file (PDF/image)")
 	var ticket string
 	flag.StringVar(&ticket, "t", "", "External ticket number to prefix notes")
+	flag.StringVar(&timeEntryTaskID, "task-id", "", "Task ID for non-interactive time entry")
+	flag.StringVar(&timeEntryHours, "hours", "", "Hours for non-interactive time entry (e.g. 1.0)")
 	flag.Parse()
 
 	// Validate flags
@@ -792,6 +887,25 @@ func main() {
 			to = &toDate
 		}
 		handleExpenseList(client, logger, from, to, jsonOutput)
+		return
+	}
+
+	// Handle report mode
+	if reportMode {
+		var from, to *string
+		if fromDate != "" {
+			from = &fromDate
+		}
+		if toDate != "" {
+			to = &toDate
+		}
+		handleReport(client, logger, reportProject, from, to, jsonOutput)
+		return
+	}
+
+	// Handle non-interactive time entry creation (project-id + task-id + hours)
+	if expenseProjectID != "" && timeEntryTaskID != "" && timeEntryHours != "" {
+		handleTimeEntryCreateNonInteractive(client, logger, expenseDate, note, expenseProjectID, timeEntryTaskID, timeEntryHours)
 		return
 	}
 

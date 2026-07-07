@@ -121,7 +121,7 @@ func (c *Client) CreateTimeEntry(entry TimeEntryRequest) (*TimeEntryResponse, er
 	return &res, nil
 }
 
-// ListTimeEntries fetches time entries with optional date and user filtering.
+// ListTimeEntries fetches time entries with optional date and user filtering (single page).
 func (c *Client) ListTimeEntries(from, to *string, userID *int64) ([]TimeEntry, error) {
 	path := "/time_entries"
 	params := make([]string, 0, 3)
@@ -316,4 +316,68 @@ func (c *Client) CreateExpenseWithReceipt(reqBody ExpenseCreateRequest, receiptP
 		return nil, err
 	}
 	return &res, nil
+}
+
+// ListTimeEntriesAll fetches all time entries across pages with optional date filtering.
+func (c *Client) ListTimeEntriesAll(from, to *string) ([]TimeEntry, error) {
+	var all []TimeEntry
+	page := 1
+	for {
+		path := fmt.Sprintf("/time_entries?per_page=100&page=%d", page)
+		if from != nil {
+			path += "&from=" + *from
+		}
+		if to != nil {
+			path += "&to=" + *to
+		}
+
+		req, err := c.newRequest("GET", path, nil)
+		if err != nil {
+			return nil, fmt.Errorf("building request page %d: %w", page, err)
+		}
+
+		var res TimeEntryListResponse
+		if err := c.do(req, &res); err != nil {
+			return nil, fmt.Errorf("fetching page %d: %w", page, err)
+		}
+
+		all = append(all, res.TimeEntries...)
+		if res.NextPage == nil || page >= res.TotalPages {
+			break
+		}
+		page = *res.NextPage
+	}
+	return all, nil
+}
+
+// ProjectReports groups time entries by project and sums rounded_hours.
+// If nameFilter is non-empty, only projects whose name contains it (case-insensitive) are included.
+func ProjectReports(entries []TimeEntry, nameFilter string) []ProjectReport {
+	type key struct {
+		project string
+		client  string
+	}
+	groups := make(map[key]*ProjectReport)
+
+	for _, e := range entries {
+		k := key{project: e.Project.Name, client: e.Client.Name}
+		if _, ok := groups[k]; !ok {
+			groups[k] = &ProjectReport{
+				ProjectName: e.Project.Name,
+				ClientName:  e.Client.Name,
+			}
+		}
+		groups[k].RoundedHours += e.RoundedHours
+		groups[k].EntryCount++
+	}
+
+	filter := strings.ToLower(nameFilter)
+	var reports []ProjectReport
+	for _, r := range groups {
+		if nameFilter != "" && !strings.Contains(strings.ToLower(r.ProjectName), filter) {
+			continue
+		}
+		reports = append(reports, *r)
+	}
+	return reports
 }

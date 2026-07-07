@@ -24,10 +24,11 @@ type TaskAssignment struct {
 
 // TimeEntryRequest is the payload for creating a time entry.
 type TimeEntryRequest struct {
-	ProjectID int64  `json:"project_id"`
-	TaskID    int64  `json:"task_id"`
-	SpendDate string `json:"spent_date"`
-	Notes     string `json:"notes"`
+	ProjectID int64   `json:"project_id"`
+	TaskID    int64   `json:"task_id"`
+	SpendDate string  `json:"spent_date"`
+	Hours     float64 `json:"hours,omitempty"`
+	Notes     string  `json:"notes,omitempty"`
 }
 
 // TimeEntryUpdateRequest is the payload for updating a time entry.
@@ -172,4 +173,20 @@ type ExpenseCreateRequest struct {
 	TotalCost         float64 `json:"total_cost"`
 	Notes             *string `json:"notes,omitempty"`
 	Billable          *bool   `json:"billable,omitempty"`
+}
+
+// TimeEntryListResponse wraps a paginated list of time entries.
+type TimeEntryListResponse struct {
+	TimeEntries []TimeEntry `json:"time_entries"`
+	PerPage     int         `json:"per_page"`
+	TotalPages  int         `json:"total_pages"`
+	NextPage    *int        `json:"next_page"`
+}
+
+// ProjectReport summarizes rounded hours for a project.
+type ProjectReport struct {
+	ProjectName  string
+	ClientName   string
+	RoundedHours float64
+	EntryCount   int
 }
